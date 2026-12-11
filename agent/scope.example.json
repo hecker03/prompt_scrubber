@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "dvwa-lab",
+  "always_remove": [
+    {"category": "private_key"},
+    {"term": "AcmeInternalProject"}
+  ],
+  "keep": [
+    {"category": "ip", "cidr": "192.168.56.0/24"},
+    {"category": "domain", "value": "dvwa.lab"}
+  ],
+  "pseudonymize": [
+    {"category": "domain"},
+    {"term": "Acme Corp"}
+  ]
+}
