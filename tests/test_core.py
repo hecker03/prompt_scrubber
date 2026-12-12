@@ -15,4 +15,11 @@ for c in cases:
     out, _ = redact(c['in'], rules, c.get('terms', []), c.get('ips', False), c.get('disabled', []))
     assert out == c['out'], f"PY: {c['in']!r} -> {out!r} (expected {c['out']!r})"
 assert (ROOT / 'rules.js').read_text(encoding='utf-8') == render(), 'rules.js is stale: run python tools/build_rules.py'
-print(f'PY: {len(cases)} cases passed, rules.js in sync')
+GROUPS = {'secrets', 'identity', 'paths', 'vcs', 'contact', 'id-numbers', 'network'}
+TIERS = {'high', 'medium', 'low'}
+for r in json.loads((ROOT / 'rules.json').read_text(encoding='utf-8'))['rules']:
+    assert r.get('category'), f"{r['id']}: missing category"
+    assert r.get('group') in GROUPS, f"{r['id']}: bad group"
+    assert r.get('tier') in TIERS, f"{r['id']}: bad tier"
+    assert r.get('locked') == (r['tier'] == 'high'), f"{r['id']}: locked must equal (tier == high)"
+print(f'PY: {len(cases)} cases passed, rules.js in sync, rule metadata ok')
