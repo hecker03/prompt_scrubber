@@ -92,7 +92,7 @@ const RULES_JSON = {
       "group": "secrets",
       "tier": "high",
       "locked": true,
-      "pattern": "\\b(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}",
+      "pattern": "\\b(Bearer\\s+)(?!eyJ[\\w-]{8,}\\.eyJ)[A-Za-z0-9._~+/=-]{16,}",
       "flags": "i",
       "replace": "$1[TOKEN]",
       "default": true,

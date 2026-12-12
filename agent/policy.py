@@ -25,6 +25,7 @@ class Finding:
     end: int
     locked: bool = False
     order: int = 0
+    replacement: str = ""
 
 
 def validate_scope(scope):

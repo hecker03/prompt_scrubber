@@ -7,6 +7,8 @@ import socket
 import subprocess
 from pathlib import Path
 
+from policy import Finding
+
 RULES_PATH = Path(__file__).resolve().parent.parent / 'rules.json'
 CONFIG_PATH = Path.home() / '.prompt-scrubber' / 'config.json'
 DEFAULT_CONFIG = {
@@ -29,7 +31,9 @@ def load_rules(path=RULES_PATH):
     for r in data['rules']:
         flags = re.ASCII | (re.I if 'i' in r.get('flags', '') else 0)
         rules.append({'id': r['id'], 're': re.compile(r['pattern'], flags),
-                      'rep': _conv(r['replace']), 'default': r.get('default', True)})
+                      'rep': _conv(r['replace']), 'default': r.get('default', True),
+                      'category': r.get('category', r['id']), 'group': r.get('group', 'identity'),
+                      'tier': r.get('tier', 'low'), 'locked': r.get('locked', False)})
     return rules
 
 
@@ -46,6 +50,40 @@ def redact(text, rules, terms=(), ips=False, disabled=()):
         text, k = rx.subn(rep, text)
         n += k
     return text, n
+
+
+def detect(text, rules, terms=(), ips=False, disabled=()):
+    """Find sensitive spans without changing the text. Returns [Finding], possibly overlapping.
+    A finding covers the full regex match; `replacement` is that rule's expanded template.
+    Own terms come after shipped rules (order), as category 'name'."""
+    found = []
+    for order, r in enumerate(rules):
+        if r['id'] in disabled or not (r['default'] or (r['id'] == 'ip' and ips)):
+            continue
+        for m in r['re'].finditer(text):
+            if m.end() == m.start():
+                continue
+            found.append(Finding(rule=r['id'], category=r['category'], group=r['group'],
+                                 tier=r['tier'], value=m.group(0), start=m.start(), end=m.end(),
+                                 locked=r['locked'], order=order, replacement=m.expand(r['rep'])))
+    base = len(rules)
+    for i, t in enumerate(x.strip() for x in terms):
+        if not t:
+            continue
+        rx = re.compile(r'(?<!\w)' + re.escape(t) + r'(?!\w)', re.I | re.ASCII)
+        for m in rx.finditer(text):
+            found.append(Finding(rule='term', category='name', group='identity', tier='low',
+                                 value=m.group(0), start=m.start(), end=m.end(),
+                                 locked=False, order=base + i, replacement='[NAME]'))
+    return found
+
+
+def apply_resolved(text, resolved, actions=('auto', 'remove', 'pseudonymize')):
+    """Replace spans of resolved findings [(finding, action, level)] whose action is in `actions`."""
+    for f, action, _ in sorted(resolved, key=lambda d: d[0].start, reverse=True):
+        if action in actions:
+            text = text[:f.start] + f.replacement + text[f.end:]
+    return text
 
 
 def _git(key):
