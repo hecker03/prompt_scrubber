@@ -27,17 +27,20 @@ def _conv(rep):
     return re.sub(r'\$(\d)', r'\\g<\1>', rep)
 
 
+def compile_rule(r):
+    """rules.json / user_rules.json entry -> compiled rule dict."""
+    flags = re.ASCII | (re.I if 'i' in r.get('flags', '') else 0)
+    rep = _conv(r['replace'])
+    return {'id': r['id'], 're': re.compile(r['pattern'], flags), 'rep': rep,
+            'default': r.get('default', True),
+            'category': r.get('category', r['id']), 'group': r.get('group', 'identity'),
+            'tier': r.get('tier', 'low'), 'locked': r.get('locked', False),
+            'partial': '\\g<' in rep}
+
+
 def load_rules(path=RULES_PATH):
     data = json.loads(Path(path).read_text(encoding='utf-8'))
-    rules = []
-    for r in data['rules']:
-        flags = re.ASCII | (re.I if 'i' in r.get('flags', '') else 0)
-        rules.append({'id': r['id'], 're': re.compile(r['pattern'], flags),
-                      'rep': _conv(r['replace']), 'default': r.get('default', True),
-                      'category': r.get('category', r['id']), 'group': r.get('group', 'identity'),
-                      'tier': r.get('tier', 'low'), 'locked': r.get('locked', False),
-                      'partial': '\\g<' in _conv(r['replace'])})
-    return rules
+    return [compile_rule(r) for r in data['rules']]
 
 
 def redact(text, rules, terms=(), ips=False, disabled=()):
