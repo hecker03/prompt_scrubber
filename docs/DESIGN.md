@@ -1,12 +1,15 @@
-# Scope-aware Prompt Scrubber: design v0.3
+# Scope-aware Prompt Scrubber: design v0.4
 
-**Changes from v0.2:** rule groups and profiles; tiered consent UX (auto / ask / off) with undo; learn-from-choices with safety floors; paste-time desktop flow with app allowlist; custom rules with ReDoS limits; interaction metrics and a small user study. The scope policy, precedence and evaluation from v0.2 are kept.
+**Changes from v0.3:** adds an optional **Clipboard Guard** module (section 13) that warns when a web page writes a shell command to the clipboard (ClickFix-style attacks); new `commands` rule group; plan and risks updated. Sections 1 to 12 are otherwise unchanged.
+
+**Changes from v0.2 (v0.3):** rule groups and profiles; tiered consent UX (auto / ask / off) with undo; learn-from-choices with safety floors; paste-time desktop flow with app allowlist; custom rules with ReDoS limits; interaction metrics and a small user study. The scope policy, precedence and evaluation from v0.2 are kept.
 
 ## 1. Positioning
 An **optional, local, pre-ingress privacy-minimization module** for text going to LLMs. It reduces exposure of *matched* sensitive values.
 - Not a prompt-injection detector; does not replace Guardrail Layer 1.
 - Not an authorization tool: the scope file controls data handling, not whether testing is permitted.
 - Not anonymity. Wording rule: "risk reduction for specified patterns and workflows".
+- The optional Clipboard Guard (section 13) points the other way: it warns about text coming *from a web page into the clipboard*. It is a separate module with its own toggle; the scrubbing pipeline above does not depend on it.
 
 ```
 text (paste / API request)
@@ -24,7 +27,7 @@ Guardrail Layer 1 -> 2 -> 3 -> 4 -> LLM -> Layer 5
 ## 3. Policy model
 ### 3.1 Rules, groups, tiers
 Every rule in `rules.json` gets:
-- `group`: `secrets`, `identity`, `paths`, `vcs`, `contact`, `id-numbers`, `network`
+- `group`: `secrets`, `identity`, `paths`, `vcs`, `contact`, `id-numbers`, `network` (plus `commands` for the Clipboard Guard, section 13)
 - `tier`: `high` (secrets, keys, tokens), `medium` (emails, phones, ID numbers), `low` (names, usernames, paths, repo handles)
 - `locked`: true for `high` rules (cannot be demoted by learning; disabling needs an explicit confirmation)
 
@@ -129,7 +132,8 @@ Not novel claims: regex redaction, placeholders, clipboard monitoring, rehydrati
 |---|---|---|
 | **Endsem (to early Dec)** | Design only: freeze schema (profiles, tiers, actions), write about 10 precedence and adaptation test cases as a table | Frozen schema + test table |
 | **After endsem to GATE** | Light: Nano audit, Python policy engine, extension chip with log-only mode, decision log | Working prototype with logs |
-| **After GATE (last semester)** | Adaptive policy, user study, scope-aware benchmark, Guardrail integration, write-up | Results and report |
+| **Before GATE, after core steps (optional)** | Clipboard Guard browser warning (13.1 to 13.3, phase 1), small test corpus | Warning works on a test page |
+| **After GATE (last semester)** | Adaptive policy, user study, scope-aware benchmark, Guardrail integration, Clipboard Guard desktop check and evaluation, write-up | Results and report |
 
 ## 12. Risks
 - **Prompt fatigue:** tiers, "only when found", per-site silencing, learning from choices; measured by the interaction metrics.
@@ -138,4 +142,45 @@ Not novel claims: regex redaction, placeholders, clipboard monitoring, rehydrati
 - **False negatives and lost context:** report per-category results and utility; always allow Undo.
 - **Custom-rule abuse (ReDoS):** validation and timeouts.
 - **Weak novelty:** compare openly; contribute the policy, the consent UX and the measurements.
-- **Scope creep:** extension chip first, desktop toast second.
+- **Scope creep:** extension chip first, desktop toast second; Clipboard Guard only after the core steps (section 13.7).
+
+## 13. Clipboard Guard (inbound module)
+**Problem.** In ClickFix-style attacks a page (often on a typosquatted developer-tool domain) shows a fake verification prompt, silently writes a shell command to the clipboard, and tells the user to paste it into Run, cmd or PowerShell. No download warning is shown because the user runs the command.
+
+**Positioning.** Optional module with its own toggle. It reuses the rule format, policy engine (groups, tiers, profiles, locked floor), consent chip and decision log. It is a warning layer, not antivirus: it does not stop commands typed by hand, and it does not help on an already compromised machine. Existing browser and endpoint protections for this attack pattern exist; compare before any novelty claim (section 10).
+
+### 13.1 Detection
+- Rules in `guard_rules.json` (separate from `rules.json`: they act on text a page *wrote*, not text the user *sends*). Group `commands`, tier `high`, locked.
+- Pattern families (defanged examples): encoded or hidden PowerShell (`-enc`, `-w hidden`, `iex`, `irm`), `mshta` or `regsvr32` with a URL, `curl | sh`, `certutil -urlcache`, long base64 blobs, `cmd /c` chains.
+- **Context signals** raise confidence: the text was written by page script rather than selected by the user; the page shows verification wording ("I am not a robot", "verify you are human", "fix this error") near a copy action; the command contains a URL on a different domain.
+- Result: **strong** (pattern plus context), **weak** (pattern only), or none.
+
+### 13.2 Actions and consent
+| Action | Behaviour |
+|---|---|
+| `warn` (default) | banner: "This page copied a command that runs programs. Do not paste it into Run, cmd or PowerShell." Buttons: **Clear clipboard** / **Keep** |
+| `block` | stop the write (opt-in) |
+| `off` | module disabled |
+
+Defaults: strong -> `warn`, weak -> `warn` only on pages without a user-visible "Copy" control. Locked floor: strong matches never go below `warn`. Command previews are shown defanged and only in memory.
+
+### 13.3 Hooks
+- **Browser (phase 1):** a page-context script (MAIN-world content script where supported, else an injected script element) wraps `navigator.clipboard.writeText` / `write`, the `copy` event's `clipboardData.setData`, and `document.execCommand('copy')`.
+- **Desktop (phase 2):** the existing clipboard watcher plus a foreground-window check (Run dialog, cmd, PowerShell); toast when a command-like clipboard is about to be pasted there.
+- **Typosquat check (phase 3, optional):** edit distance between the visited domain and a user-kept list of developer sites. Needs extra permissions, so it is a separate opt-in and off by default.
+
+### 13.4 Prevention pointers (documentation only)
+A help page lists system-level controls the module cannot enforce: Defender attack surface reduction rules, restricting `mshta` and PowerShell for daily accounts, disabling the Run dialog by policy where practical, and DNS filtering with newly-registered-domain blocking.
+
+### 13.5 Privacy
+Decision log fields as in section 5 (rule id, tier, action offered, choice, time, site category, timestamp). No command text is stored.
+
+### 13.6 Evaluation
+Corpus: defanged commands from public vendor reports (ClickFix) versus benign developer commands (install scripts, documentation copy buttons). Report detection rate and false-positive rate per family, banner rate per 100 copies, and the interaction metrics from section 9.
+**H3:** pattern plus page context gives a lower false-positive rate than pattern alone at similar detection.
+
+### 13.7 Risks
+- **False positives on documentation sites** that copy install commands: context signals, `warn` instead of `block`, per-site Keep.
+- **Evasion** (obfuscation, other copy paths): stated limit; layered with system hardening (13.4).
+- **Permission creep:** typosquat check kept separate and opt-in.
+- **Scope creep:** build after the core scrubber steps; browser warning first.
