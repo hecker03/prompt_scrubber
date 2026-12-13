@@ -1,13 +1,15 @@
 """Core redaction logic shared with the browser extension via ../rules.json."""
+import copy
 import getpass
 import json
 import os
 import re
 import socket
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from policy import Finding
+from policy import Finding, resolve, validate_scope
 
 RULES_PATH = Path(__file__).resolve().parent.parent / 'rules.json'
 CONFIG_PATH = Path.home() / '.prompt-scrubber' / 'config.json'
@@ -33,7 +35,8 @@ def load_rules(path=RULES_PATH):
         rules.append({'id': r['id'], 're': re.compile(r['pattern'], flags),
                       'rep': _conv(r['replace']), 'default': r.get('default', True),
                       'category': r.get('category', r['id']), 'group': r.get('group', 'identity'),
-                      'tier': r.get('tier', 'low'), 'locked': r.get('locked', False)})
+                      'tier': r.get('tier', 'low'), 'locked': r.get('locked', False),
+                      'partial': '\\g<' in _conv(r['replace'])})
     return rules
 
 
@@ -84,6 +87,76 @@ def apply_resolved(text, resolved, actions=('auto', 'remove', 'pseudonymize')):
         if action in actions:
             text = text[:f.start] + f.replacement + text[f.end:]
     return text
+
+
+class Session:
+    """Memory-only vault for pseudonyms: same value -> same placeholder within a session."""
+
+    def __init__(self):
+        self.forward, self.reverse, self.counts = {}, {}, {}
+
+    def placeholder(self, category, value):
+        key = (category, value.lower())
+        if key not in self.forward:
+            n = self.counts[category] = self.counts.get(category, 0) + 1
+            ph = f'[{category.upper()}_{n}]'
+            self.forward[key], self.reverse[ph] = ph, value
+        return self.forward[key]
+
+
+@dataclass
+class Result:
+    scrubbed_text: str
+    findings: list  # dicts: id, rule, category, group, tier, action, level, start, end, placeholder, applied (never the raw value)
+
+
+_RULES = None
+
+
+def process(text, policy, session=None, mode='preview', accept=(), rules=None):
+    """detect -> policy -> act.
+    mode 'preview': text unchanged, findings show what would happen.
+    mode 'apply': auto / remove / pseudonymize are applied; 'ask' findings only if their id is in `accept`.
+    highlight findings are reported, never changed; off and keep findings are not reported."""
+    global _RULES
+    if mode not in ('preview', 'apply'):
+        raise ValueError("mode must be 'preview' or 'apply'")
+    errs = validate_scope(policy.scope)
+    if errs:
+        raise ValueError('; '.join(errs))
+    if rules is None:
+        _RULES = _RULES or load_rules()
+        rules = _RULES
+    by_id = {r['id']: r for r in rules}
+    session = session if session is not None else Session()
+    if mode == 'preview':
+        session = copy.deepcopy(session)
+    accept = set(accept)
+
+    found = detect(text, rules, policy.terms, policy.ips, policy.disabled)
+    resolved = resolve(found, policy.scope, policy.profile, policy.overrides, policy.default)
+    report, edits = [], []
+    for f, action, level in resolved:
+        if action in ('off', 'keep'):
+            continue
+        fid = len(report)
+        partial = by_id.get(f.rule, {}).get('partial', False)
+        if partial or action in ('auto', 'ask', 'highlight'):
+            ph = f.replacement          # partial rules always use their own template
+        elif action == 'remove':
+            ph = '[REMOVED]'            # value is never stored
+        else:
+            ph = session.placeholder(f.category, f.value)
+        apply_it = mode == 'apply' and (action in ('auto', 'remove', 'pseudonymize')
+                                        or (action == 'ask' and fid in accept))
+        if apply_it:
+            edits.append((f.start, f.end, ph))
+        report.append({'id': fid, 'rule': f.rule, 'category': f.category, 'group': f.group,
+                       'tier': f.tier, 'action': action, 'level': level,
+                       'start': f.start, 'end': f.end, 'placeholder': ph, 'applied': apply_it})
+    for start, end, ph in reversed(edits):
+        text = text[:start] + ph + text[end:]
+    return Result(text, report)
 
 
 def _git(key):

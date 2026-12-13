@@ -5,7 +5,7 @@ scope always_remove > locked floor > scope keep/pseudonymize > user override > p
 Overlaps: higher precedence, then longest span, then earlier rule (order).
 """
 import ipaddress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 RANK = {"off": 0, "keep": 0, "highlight": 1, "ask": 2,
         "auto": 3, "pseudonymize": 3, "remove": 4}
@@ -101,3 +101,15 @@ def resolve(findings, scope, profile, overrides=None, default="ask"):
         taken.append((f.start, f.end))
         out.append((f, action, level))
     return sorted(out, key=lambda d: d[0].start)
+
+
+@dataclass
+class Policy:
+    """Everything process() needs besides the text. Detector options live here too."""
+    profile: dict = field(default_factory=dict)      # group -> action
+    overrides: dict = field(default_factory=dict)    # rule id -> action
+    scope: dict = field(default_factory=lambda: {"version": 1})
+    default: str = "ask"                              # action for groups the profile omits
+    terms: tuple = ()
+    ips: bool = False
+    disabled: tuple = ()

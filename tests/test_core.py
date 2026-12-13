@@ -6,8 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'agent'))
 sys.path.insert(0, str(ROOT / 'tools'))
-from scrubber_core import load_rules, redact  # noqa: E402
-from build_rules import render  # noqa: E402
+from agent.scrubber_core import load_rules, redact  # noqa: E402
+from tools.build_rules import render  # noqa: E402
 
 rules = load_rules()
 cases = json.loads((Path(__file__).parent / 'cases.json').read_text(encoding='utf-8'))
