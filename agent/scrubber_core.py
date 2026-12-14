@@ -9,7 +9,11 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import regex as _safe_re  # timeout-capable engine, used only for user-supplied patterns
+
 from policy import Finding, resolve, validate_scope
+
+RUNTIME_TIMEOUT = 0.05  # seconds per match attempt on a custom rule, at detection time
 
 RULES_PATH = Path(__file__).resolve().parent.parent / 'rules.json'
 CONFIG_PATH = Path.home() / '.prompt-scrubber' / 'config.json'
@@ -27,11 +31,34 @@ def _conv(rep):
     return re.sub(r'\$(\d)', r'\\g<\1>', rep)
 
 
-def compile_rule(r):
-    """rules.json / user_rules.json entry -> compiled rule dict."""
+class _TimeoutPattern:
+    """finditer() that gives up on one match attempt after RUNTIME_TIMEOUT instead of hanging.
+    Used only for custom (user-supplied) rules; shipped rules use plain re (trusted, fixed)."""
+
+    def __init__(self, pattern, flags, timeout=RUNTIME_TIMEOUT):
+        self._rx = _safe_re.compile(pattern, flags)
+        self._timeout = timeout
+
+    def finditer(self, text):
+        pos, n = 0, len(text)
+        while pos <= n:
+            try:
+                m = self._rx.search(text, pos, timeout=self._timeout)
+            except TimeoutError:
+                return  # pattern too slow on this input; skip the rest rather than hang
+            if m is None:
+                return
+            yield m
+            pos = m.end() + 1 if m.end() == m.start() else m.end()
+
+
+def compile_rule(r, untrusted=False):
+    """rules.json / user_rules.json entry -> compiled rule dict.
+    untrusted=True (custom rules only) compiles with a per-match timeout (see _TimeoutPattern)."""
     flags = re.ASCII | (re.I if 'i' in r.get('flags', '') else 0)
     rep = _conv(r['replace'])
-    return {'id': r['id'], 're': re.compile(r['pattern'], flags), 'rep': rep,
+    compiled = _TimeoutPattern(r['pattern'], flags) if untrusted else re.compile(r['pattern'], flags)
+    return {'id': r['id'], 're': compiled, 'rep': rep,
             'default': r.get('default', True),
             'category': r.get('category', r['id']), 'group': r.get('group', 'identity'),
             'tier': r.get('tier', 'low'), 'locked': r.get('locked', False),

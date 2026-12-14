@@ -63,14 +63,41 @@ python scrubber_agent.py --watch      # auto-scrub every copy
 
 Limits: acts on the clipboard only (not typed text), and Windows clipboard history (Win+V) may keep the original copy.
 
+## Engine (v2)
+
+Paste scrubbing is now scope-aware and tiered, not a flat find-and-replace:
+
+- **Profiles** (`agent/profiles.py`, ported to `profiles.js`): minimal (default), developer,
+  student, pentester, sector. Each maps rule groups (secrets, contact, id-numbers, identity,
+  paths, vcs, network) to an action: `auto` (redact), `ask` (chip: Redact/Keep), `highlight`,
+  or `off`.
+- **Scope** (`agent/scope.example.json`): an engagement scope can force `always_remove`,
+  `keep` (e.g. in-scope hosts/CIDRs), or `pseudonymize` a value, overriding the profile.
+  `secrets`-tier rules are `locked` and can never be set below `ask`.
+- **Pseudonyms**: a `pseudonymize` action gets a consistent per-session placeholder
+  (`[NAME_1]`), restorable locally via `rehydrate()` — the real value never leaves the
+  session, and never touches disk or network.
+- **Custom rules** (`user_rules.json`) are validated (id/group/tier, pattern safety) and
+  run with a match timeout, so a bad pattern can't hang on your own input.
+- **Decision log** (`agent/decision_log.py`, and `chrome.storage.local` in the extension):
+  rule id, tier, action offered, choice. Never the matched text. Size-capped, user-clearable
+  (Settings page, or `python scrubber_agent.py --clear-log`).
+
+Change your profile/scope/overrides in the extension's Settings page (JSON), or on the
+desktop agent with `--profile` / `--scope`.
+
 ## Rules
 
-`rules.json` is the single source of truth. After editing it:
+`rules.json` is the single source of truth, now with `category`/`group`/`tier`/`locked`
+metadata per rule, consumed by the policy engine above. After editing it:
 
 ```
 python tools/build_rules.py     # regenerates rules.js for the extension
-node tests/test_js.js           # shared cases, extension logic
-python tests/test_core.py       # shared cases, desktop agent logic + rules.js sync check
+python tests/test_core.py       # shared cases + rules.js sync + metadata check
+node tests/test_js.js           # content.js wired to the new engine (chip, decision log)
+node tests/test_policy_js.js    # policy.js parity with agent/policy.py
+node tests/test_core_js.js      # core.js parity with agent/scrubber_core.py (shared cases too)
+python -m pytest tests -q       # everything Python: policy, detect, process, profiles, ReDoS, agent, log
 ```
 Add a case to `tests/cases.json` for every new rule.
 

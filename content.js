@@ -1,26 +1,44 @@
-// Redacts sensitive text on paste into any text box. Runs locally; nothing is sent anywhere.
-// Rules live in rules.json (generated into rules.js).
+// Redacts sensitive text on paste into any text box, using the scope-aware policy engine
+// (policy.js/core.js/profiles.js/rules.js, loaded before this file — see manifest.json).
+// 'auto'/'remove'/'pseudonymize' findings are redacted immediately; 'ask' findings are left
+// in place and offered via a small chip (Redact / Keep), matching DESIGN v0.3 section 4.
+// Nothing is sent anywhere; everything here runs locally in the page.
+
+// Global in the browser (rules.js loads first, same content-script execution context);
+// require() when content.js is loaded standalone under Node (tests).
 const _RULES = (typeof RULES_JSON !== 'undefined' ? RULES_JSON : require('./rules.js')).rules;
 
-let cfg = { enabled: true, ips: false, terms: [], disabled: [] };
-chrome.storage.local.get('scrub').then(r => { if (r.scrub) cfg = { ...cfg, ...r.scrub }; });
-chrome.storage.onChanged.addListener(c => { if (c.scrub) cfg = { ...cfg, ...c.scrub.newValue }; });
+let cfg = { profile: 'minimal', ips: false, terms: [], disabled: [], overrides: {}, scope: { version: 1 } };
+chrome.storage.local.get('scrub').then((r) => { if (r.scrub) cfg = { ...cfg, ...r.scrub }; });
+chrome.storage.onChanged.addListener((c) => { if (c.scrub) cfg = { ...cfg, ...c.scrub.newValue }; });
 
-const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const pageSession = new Session();
 
-function redact(text, c = cfg) {
-  let n = 0;
-  const active = _RULES
-    .filter(r => !(c.disabled || []).includes(r.id) && (r.default !== false || (r.id === 'ip' && c.ips)))
-    .map(r => [new RegExp(r.pattern, 'g' + (r.flags || '')), r.replace]);
-  for (const t of c.terms || []) {
-    if (t && t.trim()) active.push([new RegExp('(?<![\\w])' + esc(t.trim()) + '(?![\\w])', 'gi'), '[NAME]']);
-  }
-  for (const [re, rep] of active) {
-    const m = text.match(re);
-    if (m) { n += m.length; text = text.replace(re, rep); }
-  }
-  return { text, count: n };
+function buildPolicy() {
+  const base = PROFILES[cfg.profile] || PROFILES.minimal;
+  return {
+    rules: _RULES, rulesById: Object.fromEntries(_RULES.map((r) => [r.id, r])),
+    profile: { ...base.actions }, overrides: cfg.overrides || {},
+    scope: cfg.scope || { version: 1 }, default: base.default,
+    terms: cfg.terms || [], ips: cfg.ips || base.ips, disabled: cfg.disabled || [],
+  };
+}
+
+// --- local decision log: rule/tier/action/choice only, never the matched text ---
+const MAX_LOG_ENTRIES = 300;
+function logDecisions(findings, decisionFor) {
+  // decisionFor(finding) -> 'accepted' | 'skipped'. Logs rule/tier/action/choice only;
+  // the matched text is never part of a Finding passed in here (see core.js).
+  if (!findings.length) return;
+  chrome.storage.local.get('decisions').then(({ decisions }) => {
+    const log = decisions || [];
+    const now = Date.now();
+    for (const f of findings) {
+      log.push({ ts: now, rule: f.rule, tier: f.tier, action_offered: f.action,
+        choice: decisionFor(f), site_category: location.hostname });
+    }
+    chrome.storage.local.set({ decisions: log.slice(-MAX_LOG_ENTRIES) });
+  });
 }
 
 function isEditable(el) {
@@ -41,23 +59,65 @@ function insert(el, text) {
 function toast(msg) {
   const t = document.createElement('div');
   t.textContent = msg;
-  t.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;background:#222;color:#fff;padding:8px 12px;border-radius:6px;font:13px system-ui';
+  t.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;background:#222;'
+    + 'color:#fff;padding:8px 12px;border-radius:6px;font:13px system-ui';
   (document.body || document.documentElement).appendChild(t);
   setTimeout(() => t.remove(), 2000);
 }
 
-document.addEventListener('paste', e => {
-  if (!cfg.enabled) return;
+// Chip: "<n> found: Redact / Keep" for the 'ask' findings left in the pasted text.
+// Buttons re-run process() with those finding ids accepted (Redact) or just log them (Keep).
+function showChip(el, originalResult, askFindings) {
+  const chip = document.createElement('div');
+  chip.style.cssText = 'position:fixed;bottom:48px;right:16px;z-index:2147483647;background:#222;'
+    + 'color:#fff;padding:8px 12px;border-radius:6px;font:13px system-ui;display:flex;gap:8px;align-items:center';
+  const label = document.createElement('span');
+  label.textContent = `${askFindings.length} item(s) found`;
+  const redactBtn = document.createElement('button');
+  redactBtn.textContent = 'Redact';
+  const keepBtn = document.createElement('button');
+  keepBtn.textContent = 'Keep';
+  for (const b of [redactBtn, keepBtn]) b.style.cssText = 'cursor:pointer;border:0;border-radius:4px;padding:2px 8px';
+  chip.append(label, redactBtn, keepBtn);
+  document.body.appendChild(chip);
+
+  const timer = setTimeout(() => finish(new Set()), 60000); // auto-dismiss after 60s (DESIGN 4)
+  function finish(acceptedIds) {
+    clearTimeout(timer);
+    chip.remove();
+    logDecisions(askFindings, (f) => (acceptedIds.has(f.id) ? 'accepted' : 'skipped'));
+    if (acceptedIds.size) {
+      const policy = buildPolicy();
+      const redone = process(originalResult.sourceText, policy, pageSession, 'apply', [...acceptedIds]);
+      insert(el, redone.scrubbedText);
+      toast(`Redacted ${acceptedIds.size} more item(s).`);
+    }
+  }
+  redactBtn.onclick = () => finish(new Set(askFindings.map((f) => f.id)));
+  keepBtn.onclick = () => finish(new Set());
+}
+
+document.addEventListener('paste', (e) => {
   const el = e.composedPath()[0];
   if (!isEditable(el)) return;
   const text = e.clipboardData && e.clipboardData.getData('text/plain');
   if (!text) return;
-  const r = redact(text);
-  if (!r.count) return;
+
+  const policy = buildPolicy();
+  const result = process(text, policy, pageSession, 'apply', []);
+  const applied = result.findings.filter((f) => f.applied).length;
+  const askFindings = result.findings.filter((f) => f.action === 'ask' && !f.applied);
+
+  if (applied === 0 && askFindings.length === 0) return; // nothing found: let the paste through untouched
+
   e.preventDefault();
   e.stopImmediatePropagation();
-  insert(el, r.text);
-  toast('Scrubbed ' + r.count + ' item(s)');
+  insert(el, result.scrubbedText);
+  result.sourceText = text; // kept only in memory, for the chip's "Redact" re-run
+  if (applied) toast(`Scrubbed ${applied} item(s)`);
+  logDecisions(result.findings.filter((f) => f.action !== 'ask' && f.action !== 'highlight'
+    && f.action !== 'off' && f.action !== 'keep'), () => 'accepted');
+  if (askFindings.length) showChip(el, result, askFindings);
 }, true);
 
-if (typeof module !== 'undefined') module.exports = { redact };
+if (typeof module !== 'undefined') module.exports = { buildPolicy };

@@ -7,8 +7,13 @@ import json
 import re
 from pathlib import Path
 
+import regex as _safe_re
+
 from policy import Policy, validate_scope
 from scrubber_core import CONFIG_PATH, compile_rule, learn_terms, load_config, load_rules
+
+VALIDATE_TIMEOUT = 0.5   # seconds allowed per adversarial probe at save time
+_REDOS_PROBES = ('a' * 40 + '!', '(' * 20 + ')' * 20 + '!', 'a' * 5000, '<' * 2000 + '>' * 2000)
 
 GROUPS = {'secrets', 'identity', 'paths', 'vcs', 'contact', 'id-numbers', 'network'}
 TIERS = {'high', 'medium', 'low'}
@@ -106,6 +111,22 @@ def validate_user_rules(raw, shipped_ids):
             errors.append(f'{tag}: pattern matches empty text')
         if any(int(n) > rx.groups for n in re.findall(r'\$(\d)', rep)):
             errors.append(f'{tag}: replace refers to a missing group')
+            continue
+        # ReDoS probe: run the pattern (timeout-capable engine) against adversarial inputs.
+        # A pattern that can't finish any of these quickly is rejected outright, not just
+        # throttled, because a slow validation probe implies a slow production pattern too.
+        safe_flags = _safe_re.ASCII | (_safe_re.I if 'i' in r.get('flags', '') else 0)
+        try:
+            safe_rx = _safe_re.compile(pat, safe_flags)
+        except _safe_re.error as e:
+            errors.append(f'{tag}: bad pattern for safe engine ({e})')
+            continue
+        for probe in _REDOS_PROBES:
+            try:
+                safe_rx.search(probe, timeout=VALIDATE_TIMEOUT)
+            except TimeoutError:
+                errors.append(f'{tag}: pattern too slow (possible ReDoS) on a {len(probe)}-char test input')
+                break
     return errors
 
 
@@ -125,7 +146,7 @@ def load_user_rules(path, shipped_ids):
         r = dict(r)
         r.setdefault('category', r['id'])
         r['locked'] = r['tier'] == 'high'
-        out.append(compile_rule(r))
+        out.append(compile_rule(r, untrusted=True))
     return out
 
 
