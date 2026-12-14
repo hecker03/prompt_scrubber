@@ -106,6 +106,14 @@ class Session:
             self.forward[key], self.reverse[ph] = ph, value
         return self.forward[key]
 
+    def rehydrate(self, text):
+        """Restore pseudonyms in LLM output. Opt-in, local only (DESIGN 8).
+        Unknown placeholders (not from this session) are left untouched."""
+        if not self.reverse:
+            return text
+        pat = re.compile('|'.join(re.escape(ph) for ph in self.reverse))
+        return pat.sub(lambda m: self.reverse[m.group(0)], text)
+
 
 @dataclass
 class Result:

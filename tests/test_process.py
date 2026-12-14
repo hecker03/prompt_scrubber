@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 
-import pytest  # type: ignore[import-not-found]
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'agent'))
@@ -86,3 +86,27 @@ def test_invalid_scope_and_mode_rejected():
         process('x', Policy(scope={'version': 9}))
     with pytest.raises(ValueError):
         process('x', Policy(), mode='nope')
+
+
+def test_rehydrate_restores_pseudonyms_only():
+    scope = {'version': 1, 'pseudonymize': [{'category': 'ip'}, {'category': 'name'}]}
+    p = Policy(scope=scope, overrides={'term': 'pseudonymize'}, terms=('Acme Corp',),
+               ips=True, default='off')
+    s = Session()
+    text = 'ping 8.8.8.8 re: Acme Corp'
+    out = process(text, p, s, mode='apply').scrubbed_text
+    assert out == 'ping [IP_1] re: [NAME_1]'
+    reply = f'Checked {out} and also mention [NOT_OURS] and [IP_1] again.'
+    assert s.rehydrate(reply) == 'Checked ping 8.8.8.8 re: Acme Corp and also mention [NOT_OURS] and 8.8.8.8 again.'
+
+
+def test_rehydrate_no_session_activity_is_noop():
+    s = Session()
+    assert s.rehydrate('nothing to restore here') == 'nothing to restore here'
+
+
+def test_rehydrate_never_restores_removed_values():
+    key = '-----BEGIN RSA PRIVATE KEY-----\\nabc\\n-----END RSA PRIVATE KEY-----'
+    s = Session()
+    process(f'x {key}', Policy(scope=SCOPE), s, mode='apply')
+    assert s.rehydrate('text with [REMOVED] in it') == 'text with [REMOVED] in it'
