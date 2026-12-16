@@ -219,6 +219,18 @@ const RULES_JSON = {
       "desc": "username.github.io"
     },
     {
+      "id": "domain",
+      "category": "domain",
+      "group": "network",
+      "tier": "low",
+      "locked": false,
+      "pattern": "\\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?:lab|local|internal|corp|test|dev|htb)\\b",
+      "flags": "i",
+      "replace": "[DOMAIN]",
+      "default": true,
+      "desc": "Lab/internal-style hostnames (.lab/.local/.internal/.corp/.test/.dev/.htb); public domains aren't blanket-matched -- add them to your terms list instead"
+    },
+    {
       "id": "pan",
       "category": "pan",
       "group": "id-numbers",

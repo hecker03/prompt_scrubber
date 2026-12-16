@@ -2,7 +2,17 @@ const DEF = { profile: 'minimal', enabled: true, ips: false, terms: [], disabled
 
 function refreshLogCount() {
   chrome.storage.local.get('decisions').then(({ decisions }) => {
-    document.getElementById('logcount').textContent = `${(decisions || []).length} entries logged locally (no text, ever).`;
+    const log = decisions || [];
+    document.getElementById('logcount').textContent = `${log.length} entries logged locally (no text, ever).`;
+    const rows = document.getElementById('logrows');
+    rows.innerHTML = '';
+    for (const e of log.slice().reverse().slice(0, 100)) {  // newest first, cap the render
+      const tr = document.createElement('tr');
+      const when = new Date(e.ts).toLocaleString();
+      tr.innerHTML = `<td>${when}</td><td>${e.rule}</td><td>${e.tier}</td>`
+        + `<td>${e.action_offered}</td><td>${e.choice}</td><td>${e.site_category || ''}</td>`;
+      rows.appendChild(tr);
+    }
   });
 }
 

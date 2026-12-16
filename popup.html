@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8">
+<body style="font:13px system-ui;width:260px;margin:12px;color:#eee;background:#222">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+  <b>Prompt Scrubber</b>
+  <label style="display:flex;align-items:center;gap:4px;font-size:12px">
+    <input type="checkbox" id="enabled"> On
+  </label>
+</div>
+<label>Profile
+  <select id="profile" style="width:100%;margin-top:2px">
+    <option value="minimal">minimal</option>
+    <option value="developer">developer</option>
+    <option value="student">student</option>
+    <option value="pentester">pentester</option>
+    <option value="sector">sector</option>
+  </select>
+</label>
+<p id="summary" style="font-size:12px;color:#aaa;margin:10px 0 0"></p>
+<p id="logcount" style="font-size:12px;color:#aaa;margin:4px 0 10px"></p>
+<button id="more" style="width:100%">Full settings (terms, overrides, scope)</button>
+<script src="popup.js"></script>

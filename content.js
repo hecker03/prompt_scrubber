@@ -56,6 +56,24 @@ function insert(el, text) {
   }
 }
 
+// Turns a list of findings into "2 email, 1 phone" instead of a bare count,
+// so the person knows WHAT is about to be redacted, not just how many things.
+const CATEGORY_LABELS = {
+  aws_key: 'AWS key', github_token: 'GitHub token', slack_token: 'Slack token',
+  google_key: 'Google key', jwt: 'JWT', bearer_token: 'bearer token',
+  url_credential: 'URL credential', secret: 'secret', private_key: 'private key',
+  email: 'email', phone: 'phone number', pan: 'PAN', aadhaar: 'Aadhaar',
+  name: 'name', username: 'username', shell_prompt: 'shell prompt',
+  home_path: 'path', github_user: 'GitHub username', domain: 'domain', ip: 'IP address',
+};
+function describe(findings) {
+  const counts = {};
+  for (const f of findings) counts[f.category] = (counts[f.category] || 0) + 1;
+  return Object.entries(counts)
+    .map(([c, n]) => `${n} ${CATEGORY_LABELS[c] || c}${n > 1 ? 's' : ''}`)
+    .join(', ');
+}
+
 function toast(msg) {
   const t = document.createElement('div');
   t.textContent = msg;
@@ -72,7 +90,7 @@ function showChip(el, originalResult, askFindings) {
   chip.style.cssText = 'position:fixed;bottom:48px;right:16px;z-index:2147483647;background:#222;'
     + 'color:#fff;padding:8px 12px;border-radius:6px;font:13px system-ui;display:flex;gap:8px;align-items:center';
   const label = document.createElement('span');
-  label.textContent = `${askFindings.length} item(s) found`;
+  label.textContent = `${describe(askFindings)} found`;
   const redactBtn = document.createElement('button');
   redactBtn.textContent = 'Redact';
   const keepBtn = document.createElement('button');
@@ -114,7 +132,7 @@ document.addEventListener('paste', (e) => {
   e.stopImmediatePropagation();
   insert(el, result.scrubbedText);
   result.sourceText = text; // kept only in memory, for the chip's "Redact" re-run
-  if (applied) toast(`Scrubbed ${applied} item(s)`);
+  if (applied) toast(`Scrubbed: ${describe(result.findings.filter((f) => f.applied))}`);
   logDecisions(result.findings.filter((f) => f.action !== 'ask' && f.action !== 'highlight'
     && f.action !== 'off' && f.action !== 'keep'), () => 'accepted');
   if (askFindings.length) showChip(el, result, askFindings);
