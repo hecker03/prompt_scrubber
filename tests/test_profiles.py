@@ -6,8 +6,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'agent'))
-from agent.profiles import PROFILES, build_policy, load_policy, load_profile_cfg, load_user_rules, validate_user_rules  # noqa: E402
-from agent.scrubber_core import load_rules, process  # noqa: E402
+from profiles import PROFILES, build_policy, load_policy, load_profile_cfg, load_user_rules, validate_user_rules  # noqa: E402
+from scrubber_core import load_rules, process  # noqa: E402
 
 AWS = 'AKIAIOSFODNN7EXAMPLE'
 SCOPE = ROOT / 'agent' / 'scope.example.json'
