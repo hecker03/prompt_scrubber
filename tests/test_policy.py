@@ -1,5 +1,5 @@
 import json, pathlib
-from agent.policy import Finding, decide, resolve, validate_scope
+from policy import Finding, decide, resolve, validate_scope
 
 SCOPE = json.loads((pathlib.Path(__file__).resolve().parent.parent / "agent" / "scope.example.json").read_text())
 PROFILE = {"secrets": "auto", "contact": "ask", "network": "ask"}

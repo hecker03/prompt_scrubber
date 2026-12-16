@@ -6,8 +6,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'agent'))
-from agent.policy import Policy  # noqa: E402
-from agent.scrubber_core import Session, process  # noqa: E402
+from policy import Policy  # noqa: E402
+from scrubber_core import Session, process  # noqa: E402
 
 CASES = json.loads((Path(__file__).parent / 'cases.json').read_text(encoding='utf-8'))
 AWS = 'AKIAIOSFODNN7EXAMPLE'

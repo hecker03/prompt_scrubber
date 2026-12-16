@@ -4,8 +4,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'agent'))
-from agent.policy import resolve  # noqa: E402
-from agent.scrubber_core import apply_resolved, detect, load_rules, redact  # noqa: E402
+from policy import resolve  # noqa: E402
+from scrubber_core import apply_resolved, detect, load_rules, redact  # noqa: E402
 
 RULES = load_rules()
 CASES = json.loads((Path(__file__).parent / 'cases.json').read_text(encoding='utf-8'))
