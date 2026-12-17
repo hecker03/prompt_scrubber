@@ -8,9 +8,12 @@ function refreshLogCount() {
     rows.innerHTML = '';
     for (const e of log.slice().reverse().slice(0, 100)) {  // newest first, cap the render
       const tr = document.createElement('tr');
-      const when = new Date(e.ts).toLocaleString();
-      tr.innerHTML = `<td>${when}</td><td>${e.rule}</td><td>${e.tier}</td>`
-        + `<td>${e.action_offered}</td><td>${e.choice}</td><td>${e.site_category || ''}</td>`;
+      const cells = [new Date(e.ts).toLocaleString(), e.rule, e.tier, e.action_offered, e.choice, e.site_category || ''];
+      for (const text of cells) {
+        const td = document.createElement('td');
+        td.textContent = text;   // textContent, not innerHTML -- avoids AMO's unsafe-assignment warning
+        tr.appendChild(td);
+      }
       rows.appendChild(tr);
     }
   });
