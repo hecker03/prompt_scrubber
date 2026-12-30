@@ -48,7 +48,15 @@ function isEditable(el) {
   return !!el.isContentEditable;
 }
 
-function insert(el, text) {
+// Replaces [start, end) with text. For textarea/input this is exact (selectionStart/End).
+// For contenteditable we fall back to the element's current selection (best effort; a
+// precise saved Range would be needed for a fully general fix -- out of scope for now).
+function insert(el, text, range) {
+  if (el.setRangeText && typeof range?.start === 'number') {
+    el.setRangeText(text, range.start, range.end, 'end');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
   if (document.execCommand('insertText', false, text)) return;
   if (el.setRangeText) {
     el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end');
@@ -107,7 +115,7 @@ function showChip(el, originalResult, askFindings) {
     if (acceptedIds.size) {
       const policy = buildPolicy();
       const redone = process(originalResult.sourceText, policy, pageSession, 'apply', [...acceptedIds]);
-      insert(el, redone.scrubbedText);
+      insert(el, redone.scrubbedText, originalResult.insertRange);
       toast(`Redacted ${acceptedIds.size} more item(s).`);
     }
   }
@@ -130,8 +138,13 @@ document.addEventListener('paste', (e) => {
 
   e.preventDefault();
   e.stopImmediatePropagation();
+  // Remember exactly where the (partially) scrubbed text landed, so a later "Redact" click
+  // on the chip can replace precisely that span instead of inserting at wherever the
+  // cursor has since moved to (that mismatch was the double-text bug).
+  const insertStart = el.selectionStart ?? 0;
   insert(el, result.scrubbedText);
   result.sourceText = text; // kept only in memory, for the chip's "Redact" re-run
+  result.insertRange = { start: insertStart, end: insertStart + result.scrubbedText.length };
   if (applied) toast(`Scrubbed: ${describe(result.findings.filter((f) => f.applied))}`);
   logDecisions(result.findings.filter((f) => f.action !== 'ask' && f.action !== 'highlight'
     && f.action !== 'off' && f.action !== 'keep'), () => 'accepted');

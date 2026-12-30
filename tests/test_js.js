@@ -25,21 +25,36 @@ global.chrome = {
 global.location = { hostname: 'test.local' };
 
 const listeners = {};
-const fakeEl = { tagName: 'TEXTAREA', isContentEditable: false, type: 'textarea',
+const fakeEl = {
+  tagName: 'TEXTAREA', isContentEditable: false, type: 'textarea',
   value: '', selectionStart: 0, selectionEnd: 0,
-  setRangeText(text) { this.value = text; }, dispatchEvent() {} };
+  setRangeText(text, start, end) {
+    const s = typeof start === 'number' ? start : this.selectionStart;
+    const e = typeof end === 'number' ? end : this.selectionEnd;
+    this.value = this.value.slice(0, s) + text + this.value.slice(e);
+    this.selectionStart = this.selectionEnd = s + text.length;
+  },
+  dispatchEvent() {},
+};
+
+let buttons = []; // 'button' elements created since the last reset, in creation order
 global.document = {
   addEventListener(type, handler, _capture) { listeners[type] = handler; },
-  execCommand(cmd, _b, text) { if (cmd === 'insertText') { fakeEl.setRangeText(text); return true; } return false; },
-  createElement() { return { style: {}, append() {}, remove() {}, appendChild() {} }; },
+  execCommand(cmd, _b, text) {
+    if (cmd !== 'insertText') return false;
+    const s = fakeEl.selectionStart, e = fakeEl.selectionEnd;
+    fakeEl.setRangeText(text, s, e);
+    return true;
+  },
+  createElement(tag) {
+    const el = { style: {}, append() {}, remove() {}, appendChild() {}, set textContent(_v) {} };
+    if (tag === 'button') buttons.push(el);
+    return el;
+  },
   body: { appendChild() {} }, documentElement: { appendChild() {} },
 };
 
 // Load the engine globals the extension depends on, in manifest order, then content.js.
-require(path.join('..', 'rules.js'));
-require(path.join('..', 'policy.js'));
-require(path.join('..', 'core.js'));
-require(path.join('..', 'profiles.js'));
 global.RULES_JSON = require(path.join('..', 'rules.js'));
 global.PolicyJS = require(path.join('..', 'policy.js'));
 Object.assign(global, require(path.join('..', 'core.js'))); // Session, process onto global
@@ -50,6 +65,7 @@ function tick() { return new Promise((r) => setTimeout(r, 0)); }
 
 async function paste(text, composedPath = [fakeEl]) {
   fakeEl.value = '';
+  fakeEl.selectionStart = fakeEl.selectionEnd = 0; // fresh cursor position for each simulated paste
   const e = {
     composedPath: () => composedPath,
     clipboardData: { getData: () => text },
@@ -73,12 +89,20 @@ const AWS = 'AKIAIOSFODNN7EXAMPLE';
   assert.ok(fakeEl.value.includes('bob@example.com'), 'email left for the chip (ask tier)');
   console.log('content.js: 1/5 auto-redact + chip-pending OK');
 
-  // 2. chip button wiring needs a real DOM to click; the Redact/Keep logic itself
-  // (process() re-run with accepted ids, decision log entries) is covered by core.js's tests.
-  console.log('content.js: 2/5 skipped (chip buttons need a real DOM; logic covered by core.js tests)');
+  // 2. clicking Redact on the chip must REPLACE the originally-inserted span, not append
+  // at the (now-moved) cursor. This is the exact bug report: double text after Redact.
+  buttons = [];
+  e = await paste(`${AWS} mail bob@example.com`);
+  fakeEl.selectionStart = fakeEl.selectionEnd = fakeEl.value.length; // cursor drifts to the end, as it does for real
+  assert.strictEqual(buttons.length, 2, 'chip should create a Redact and a Keep button');
+  buttons[0].onclick(); // Redact
+  await tick(); // let the Redact handler's chrome.storage.local write settle before test 3 resets it
+  assert.strictEqual(fakeEl.value, '[AWS_KEY] mail [EMAIL]',
+    `expected exactly one redacted copy, got: ${JSON.stringify(fakeEl.value)}`);
+  console.log('content.js: 2/5 Redact replaces the original span (no duplicate text) OK');
 
   // 3. nothing found: paste passes through untouched, and nothing extra is logged
-  const countBefore = storage.decisions.length;
+  const countBefore = storage.decisions.length; // keep test 1/2's entries for test 4 to check
   e = await paste('nothing sensitive here');
   assert.ok(!e.defaultPrevented, 'an unremarkable paste should not be intercepted');
   assert.strictEqual(storage.decisions.length, countBefore, 'no-match paste logs nothing');
